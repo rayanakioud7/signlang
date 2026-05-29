@@ -1,0 +1,25 @@
+# ══════════════════════════════════════════════════════════════
+# ASL Translator — Dependencies
+# Install: pip install -r requirements.txt
+# For PyTorch with CUDA: install separately from https://pytorch.org
+# ══════════════════════════════════════════════════════════════
+
+# Core ML
+numpy==1.26.4
+torch==2.5.1
+torchaudio==2.5.1
+torchvision==0.20.1
+
+# Computer Vision
+opencv-contrib-python==4.11.0.86
+mediapipe==0.10.21
+
+# GUI
+PySide6==6.11.1
+
+# Scientific
+scipy==1.17.1
+matplotlib==3.10.9
+
+# Audio
+sounddevice==0.5.5

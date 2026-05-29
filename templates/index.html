@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Real-time ASL to English translation system powered by AI — FSTM PFE 2025-2026">
+    <title>ASL Translation System — FSTM</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
+</head>
+<body>
+
+<header>
+    <div class="header-brand">
+        <h1>🤟 ASL Translation</h1>
+        <span class="subtitle">Real-time Sign Language Recognition</span>
+    </div>
+    <div class="header-right">
+        <select id="model-select" class="badge model-select" title="Switch model" onchange="switchModel(this.value)"></select>
+        <button id="tts-toggle" class="badge tts-on" onclick="toggleTTS()" title="Toggle Text-to-Speech">🔊 TTS</button>
+        <span id="motion-display" class="motion-badge">Motion: —</span>
+        <span id="state-badge" class="badge">IDLE</span>
+        <span id="fps-display" class="badge">— FPS</span>
+        <span id="status-badge" class="badge">Connecting…</span>
+    </div>
+</header>
+
+<main>
+    <section class="camera-panel">
+        <div class="video-wrapper glass-card">
+            <img id="video-feed"
+                 src="/video_feed"
+                 alt="Camera feed loading...">
+        </div>
+
+        <div class="predictions-bar glass-card">
+            <div class="pred-label">Predictions</div>
+            <div id="predictions-list">
+                <div class="pred-item placeholder pulsing">
+                    Waiting for signs…
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section class="conversation-panel">
+        <div class="gloss-section glass-card">
+            <div class="gloss-header">
+                <div class="section-title">Detected Signs</div>
+                <button id="reset-btn" class="btn-secondary"
+                        onclick="resetState()">
+                    Clear
+                </button>
+            </div>
+            <div id="gloss-buffer" class="gloss-buffer">
+                <span class="placeholder-text">
+                    Signs will appear here as they are detected…
+                </span>
+            </div>
+        </div>
+
+        <div class="translation-section glass-card">
+            <div class="section-title">Translation</div>
+            <div id="translation-box" class="translation-box">
+                <span class="placeholder-text">
+                    English sentence will appear here…
+                </span>
+            </div>
+            <div id="translating-indicator" class="translating hidden">
+                Translating…
+            </div>
+        </div>
+
+        <div class="history-section glass-card">
+            <div class="history-header">
+                <div class="section-title">Conversation</div>
+            </div>
+            <div id="conversation-history" class="conversation-history">
+                <div class="placeholder-text">
+                    Conversation history will appear here…
+                </div>
+            </div>
+        </div>
+
+        <div class="input-section glass-card">
+            <div class="input-row">
+                <input
+                    type="text"
+                    id="hearing-input"
+                    placeholder="Type your response here…"
+                    onkeydown="if(event.key==='Enter') sendHearingMessage()"
+                >
+                <button class="btn-primary"
+                        onclick="sendHearingMessage()">
+                    Send
+                </button>
+            </div>
+        </div>
+    </section>
+</main>
+
+<div id="debug-panel" class="debug-panel hidden">
+    <div class="debug-header">
+        <div class="section-title">🔧 Debug Panel</div>
+        <span class="debug-hint">Press <kbd>D</kbd> to close</span>
+    </div>
+    <div class="debug-grid">
+        <div class="debug-group">
+            <div class="debug-group-title">Timing (ms)</div>
+            <div class="debug-row"><span>MediaPipe</span><span id="dbg-mp">0.0</span></div>
+            <div class="debug-row"><span>Preprocess</span><span id="dbg-pre">0.0</span></div>
+            <div class="debug-row"><span>Model</span><span id="dbg-model">0.0</span></div>
+            <div class="debug-row highlight"><span>Loop Total</span><span id="dbg-loop">0.0</span></div>
+        </div>
+        <div class="debug-group">
+            <div class="debug-group-title">Pipeline</div>
+            <div class="debug-row"><span>Buffer Fill</span><span id="dbg-buffer">0 / 64</span></div>
+            <div class="debug-row"><span>Frame Count</span><span id="dbg-frames">0</span></div>
+            <div class="debug-row"><span>Stride</span><span id="dbg-stride">8</span></div>
+            <div class="debug-row"><span>FPS</span><span id="dbg-fps">0.0</span></div>
+        </div>
+        <div class="debug-group">
+            <div class="debug-group-title">State</div>
+            <div class="debug-row"><span>State</span><span id="dbg-state">IDLE</span></div>
+            <div class="debug-row"><span>Motion</span><span id="dbg-motion">0.000</span></div>
+            <div class="debug-row"><span>Threshold</span><span id="dbg-thresh">0.120</span></div>
+            <div class="debug-row"><span>Model</span><span id="dbg-modelname">v5</span></div>
+        </div>
+    </div>
+</div>
+
+<div class="shortcuts-bar">
+    <div class="shortcut"><kbd>Enter</kbd> Send message</div>
+    <div class="shortcut"><kbd>T</kbd> Toggle TTS</div>
+    <div class="shortcut"><kbd>R</kbd> Reset signs</div>
+    <div class="shortcut"><kbd>D</kbd> Debug panel</div>
+</div>
+
+<footer>
+    <span>FSTM · PFE 2025–2026</span>
+    <span>·</span>
+    <span>Rayan Akioud · Debbab Boutaina</span>
+    <span>·</span>
+    <span>Supervised by Azouagh Nabil</span>
+</footer>
+
+<script>
+const socket = io();
+
+socket.on('connect', () => {
+    document.getElementById('status-badge').textContent = 'Connected';
+    document.getElementById('status-badge').classList.add('connected');
+});
+
+socket.on('disconnect', () => {
+    document.getElementById('status-badge').textContent = 'Disconnected';
+    document.getElementById('status-badge').classList.remove('connected');
+});
+
+socket.on('gloss', (data) => {
+    updateGlossBuffer(data.buffer);
+});
+
+socket.on('translation', (data) => {
+    const box = document.getElementById('translation-box');
+    box.textContent = data.sentence;
+    box.classList.add('flash');
+    setTimeout(() => box.classList.remove('flash'), 800);
+
+    document.getElementById('translating-indicator')
+            .classList.add('hidden');
+
+    addToConversation('deaf', data.sentence);
+});
+
+socket.on('hearing_message', (data) => {
+    addToConversation('hearing', data.message);
+});
+
+socket.on('reset', () => {
+    updateGlossBuffer([]);
+    document.getElementById('translation-box').innerHTML =
+        '<span class="placeholder-text">English sentence will appear here…</span>';
+});
+
+// Poll state every 400ms
+setInterval(() => {
+    fetch('/state')
+        .then(r => r.json())
+        .then(data => {
+            // FPS
+            document.getElementById('fps-display').textContent =
+                data.fps + ' FPS';
+
+            // State badge
+            const stateBadge = document.getElementById('state-badge');
+            if (data.is_calibrating) {
+                stateBadge.textContent = '⚙ Calibrating…';
+                stateBadge.className = 'badge calibrating';
+            } else {
+                stateBadge.textContent = data.state;
+                stateBadge.className = 'badge ' +
+                    (data.state === 'ACTIVE' ? 'active' : 'idle');
+            }
+
+            // Motion + threshold
+            const motionBadge = document.getElementById('motion-display');
+            const motionVal = (data.hand_motion * 100).toFixed(1);
+            const threshVal = (data.threshold * 100).toFixed(1);
+            motionBadge.textContent =
+                '⟨M ' + motionVal + ' / T ' + threshVal + '⟩';
+
+            // Top predictions
+            updatePredictions(data.top_k, data.state, data.is_calibrating);
+
+            // TTS toggle button
+            const ttsBtn = document.getElementById('tts-toggle');
+            if (data.tts_enabled) {
+                ttsBtn.textContent = '🔊 TTS';
+                ttsBtn.className = 'badge tts-on';
+            } else {
+                ttsBtn.textContent = '🔇 TTS';
+                ttsBtn.className = 'badge tts-off';
+            }
+
+            // Translating indicator
+            if (data.is_translating) {
+                document.getElementById('translating-indicator')
+                        .classList.remove('hidden');
+            } else {
+                document.getElementById('translating-indicator')
+                        .classList.add('hidden');
+            }
+
+            // Debug panel
+            if (data.debug) {
+                const d = data.debug;
+                document.getElementById('dbg-mp').textContent = d.mediapipe_ms;
+                document.getElementById('dbg-pre').textContent = d.preprocess_ms;
+                document.getElementById('dbg-model').textContent = d.model_ms;
+                document.getElementById('dbg-loop').textContent = d.loop_ms;
+                document.getElementById('dbg-buffer').textContent = d.buffer_fill + ' / 64';
+                document.getElementById('dbg-frames').textContent = d.frame_count;
+                document.getElementById('dbg-stride').textContent = d.stride;
+                document.getElementById('dbg-fps').textContent = data.fps;
+                document.getElementById('dbg-state').textContent = data.state;
+                document.getElementById('dbg-motion').textContent = data.hand_motion.toFixed(3);
+                document.getElementById('dbg-thresh').textContent = data.threshold.toFixed(3);
+                document.getElementById('dbg-modelname').textContent = data.model_key + ' — ' + data.model_name;
+            }
+        })
+        .catch(() => {});
+}, 400);
+
+function updatePredictions(top_k, state, isCalibrating) {
+    const list = document.getElementById('predictions-list');
+
+    if (isCalibrating) {
+        list.innerHTML =
+            '<div class="pred-item placeholder pulsing">' +
+            '⚙️ Calibrating motion threshold… Stay still.</div>';
+        return;
+    }
+
+    if (state === 'IDLE' || !top_k || top_k.length === 0) {
+        list.innerHTML =
+            '<div class="pred-item placeholder pulsing">' +
+            'Waiting for signs…</div>';
+        return;
+    }
+
+    const colors = ['#00e070', '#3b82f6', '#f59e0b'];
+
+    list.innerHTML = top_k.map((item, i) => {
+        const sign  = item[0];
+        const prob  = (item[1] * 100).toFixed(1);
+        const width = Math.min(Math.round(item[1] * 100), 100);
+        const color = colors[i] || '#6b7394';
+        return `
+            <div class="pred-item">
+                <span class="pred-sign" style="color:${color}">
+                    ${sign}
+                </span>
+                <div class="pred-bar-bg">
+                    <div class="pred-bar"
+                         style="width:${width}%;background:linear-gradient(90deg, ${color}, ${color}88)">
+                    </div>
+                </div>
+                <span class="pred-prob">${prob}%</span>
+            </div>
+        `;
+    }).join('');
+}
+
+function updateGlossBuffer(buffer) {
+    const el = document.getElementById('gloss-buffer');
+    if (!buffer || buffer.length === 0) {
+        el.innerHTML =
+            '<span class="placeholder-text">' +
+            'Signs will appear here…</span>';
+        return;
+    }
+    el.innerHTML = buffer.map((g, i) => `
+        <span class="gloss-word ${i === buffer.length-1 ? 'latest' : ''}">
+            ${g}
+        </span>
+    `).join('<span class="gloss-dot">·</span>');
+}
+
+function addToConversation(role, message) {
+    const history = document.getElementById('conversation-history');
+    const placeholder = history.querySelector('.placeholder-text');
+    if (placeholder) placeholder.remove();
+
+    const bubble = document.createElement('div');
+    bubble.className = `bubble bubble-${role}`;
+    const time = new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+    bubble.innerHTML = `
+        <div class="bubble-role">
+            ${role === 'deaf' ? '🤟 Deaf person' : '🗣️ Hearing person'}
+        </div>
+        <div class="bubble-text">${message}</div>
+        <div class="bubble-time">${time}</div>
+    `;
+    history.appendChild(bubble);
+    history.scrollTop = history.scrollHeight;
+}
+
+function sendHearingMessage() {
+    const input   = document.getElementById('hearing-input');
+    const message = input.value.trim();
+    if (!message) return;
+
+    fetch('/hearing_message', {
+        method:  'POST',
+        headers: {'Content-Type': 'application/json'},
+        body:    JSON.stringify({message}),
+    });
+    input.value = '';
+}
+
+function resetState() {
+    fetch('/reset', {method: 'POST'});
+    updateGlossBuffer([]);
+}
+
+function toggleTTS() {
+    fetch('/toggle_tts', {method: 'POST'})
+        .then(r => r.json())
+        .then(data => {
+            const ttsBtn = document.getElementById('tts-toggle');
+            if (data.tts_enabled) {
+                ttsBtn.textContent = '🔊 TTS';
+                ttsBtn.className = 'badge tts-on';
+            } else {
+                ttsBtn.textContent = '🔇 TTS';
+                ttsBtn.className = 'badge tts-off';
+            }
+        });
+}
+
+// Model switcher
+function loadAvailableModels() {
+    fetch('/available_models')
+        .then(r => r.json())
+        .then(data => {
+            const select = document.getElementById('model-select');
+            select.innerHTML = '';
+            data.models.forEach(m => {
+                const opt = document.createElement('option');
+                opt.value = m.key;
+                opt.textContent = `🧠 ${m.key.toUpperCase()} (${m.n_classes})`;
+                if (m.key === data.active) opt.selected = true;
+                select.appendChild(opt);
+            });
+        });
+}
+
+function switchModel(key) {
+    fetch('/switch_model', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({model_key: key}),
+    })
+    .then(r => r.json())
+    .then(data => {
+        console.log('[Model]', data.message);
+    });
+}
+
+socket.on('model_switched', (data) => {
+    const select = document.getElementById('model-select');
+    select.value = data.model_key;
+    console.log('[Model] Switched to:', data.model_name);
+});
+
+// Load models on page init
+loadAvailableModels();
+
+// Keyboard shortcuts
+document.addEventListener('keydown', (e) => {
+    // Don't trigger shortcuts when typing in input fields
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
+
+    if (e.key === 't' || e.key === 'T') {
+        toggleTTS();
+    } else if (e.key === 'r' || e.key === 'R') {
+        resetState();
+    } else if (e.key === 'd' || e.key === 'D') {
+        const panel = document.getElementById('debug-panel');
+        panel.classList.toggle('hidden');
+    }
+});
+</script>
+
+</body>
+</html>

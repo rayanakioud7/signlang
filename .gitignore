@@ -1,0 +1,73 @@
+# ══════════════════════════════════════════════════════════════
+# ASL Sign Language Recognition System — .gitignore
+# ══════════════════════════════════════════════════════════════
+
+# ── Virtual environments ───────────────────────────────────────
+venv/
+venv_laptop/
+.env
+*.egg-info/
+
+# ── Raw datasets (too large for git) ──────────────────────────
+data/asl-signs/
+data/asl_citizen/
+data/asl_citizen_keypoints/
+data/MS-ASL/
+data/ms_asl_raw/
+data/personal_raw/
+data/popsign_raw/
+
+# ── Processed arrays ───────────────────────────────────────────
+data/processed/
+data/processed_v5/
+data/processed_asl_citizen/
+data/processed_ms_asl/
+data/processed_popsign/
+data/processed_popsign_250/
+data/processed_personal/
+data/popsign_checkpoints/
+data/popsign_250_checkpoints/
+
+# ── Binary data files ──────────────────────────────────────────
+*.npy
+*.npz
+*.parquet
+*.tar
+*.zip
+*.gz
+*.pt
+*.pth
+*.ckpt
+*.pose
+*.mp4
+*.avi
+
+# ── Checkpoints and model weights ─────────────────────────────
+checkpoints/
+signlang_app/checkpoints/
+export/
+
+# ── Logs (large figures and stats) ────────────────────────────
+logs/
+signlang_app/logs/
+
+# ── Python cache ───────────────────────────────────────────────
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# ── Jupyter ────────────────────────────────────────────────────
+.ipynb_checkpoints/
+
+# ── IDE and system ─────────────────────────────────────────────
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# ── Tools ──────────────────────────────────────────────────────
+tools/

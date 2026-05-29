@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ASL Data Collector — FSTM</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
+    <style>
+        .recorder-main {
+            display: grid;
+            grid-template-columns: 1fr 380px;
+            gap: 14px;
+            padding: 14px;
+            flex: 1;
+            overflow: hidden;
+            min-height: 0;
+        }
+
+        .sign-title {
+            font-size: 56px;
+            font-weight: 800;
+            color: var(--accent);
+            letter-spacing: -0.02em;
+            text-align: center;
+            line-height: 1;
+        }
+
+        .sign-subtitle {
+            font-size: 0.8rem;
+            color: var(--text-muted);
+            text-align: center;
+            margin-top: 4px;
+        }
+
+        .progress-bar-bg {
+            width: 100%;
+            height: 12px;
+            background: var(--border);
+            border-radius: 6px;
+            overflow: hidden;
+            margin: 8px 0;
+        }
+
+        .progress-bar-fill {
+            height: 100%;
+            background: linear-gradient(90deg, var(--accent), #34d399);
+            border-radius: 6px;
+            transition: width 0.1s linear;
+        }
+
+        .rec-dot {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: red;
+            display: inline-block;
+            animation: blink 0.8s ease-in-out infinite;
+        }
+
+        @keyframes blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.2; }
+        }
+
+        .sign-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 6px;
+            max-height: 400px;
+            overflow-y: auto;
+            padding-right: 4px;
+        }
+
+        .sign-grid::-webkit-scrollbar { width: 3px; }
+        .sign-grid::-webkit-scrollbar-thumb {
+            background: var(--border);
+            border-radius: 2px;
+        }
+
+        .sign-chip {
+            padding: 8px 6px;
+            border-radius: 8px;
+            font-size: 0.72rem;
+            font-weight: 600;
+            text-align: center;
+            cursor: pointer;
+            border: 1px solid var(--border);
+            background: var(--surface2);
+            transition: all 0.2s;
+            position: relative;
+        }
+
+        .sign-chip:hover {
+            border-color: var(--accent2);
+            color: var(--accent2);
+        }
+
+        .sign-chip.selected {
+            border-color: var(--accent);
+            color: var(--accent);
+            background: var(--accent-dim);
+        }
+
+        .sign-chip.complete {
+            border-color: var(--accent);
+            opacity: 0.6;
+        }
+
+        .sign-chip .count-badge {
+            position: absolute;
+            top: -4px;
+            right: -4px;
+            background: var(--accent);
+            color: #000;
+            font-size: 0.6rem;
+            font-weight: 700;
+            padding: 1px 5px;
+            border-radius: 10px;
+            min-width: 16px;
+        }
+
+        .countdown-overlay {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 180px;
+            font-weight: 900;
+            color: white;
+            text-shadow: 0 0 40px rgba(0,0,0,0.8);
+            pointer-events: none;
+            z-index: 10;
+            display: none;
+        }
+
+        .rec-banner {
+            position: absolute;
+            top: 16px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(220, 0, 0, 0.85);
+            color: white;
+            padding: 6px 20px;
+            border-radius: 20px;
+            font-size: 0.85rem;
+            font-weight: 700;
+            display: none;
+            gap: 8px;
+            align-items: center;
+            z-index: 10;
+        }
+
+        .shortcut-hint {
+            font-size: 0.7rem;
+            color: var(--text-muted);
+            text-align: center;
+            margin-top: 8px;
+        }
+    </style>
+</head>
+<body>
+
+<header>
+    <div class="header-brand">
+        <h1>📸 ASL Data Collector</h1>
+        <span class="subtitle">Personal Training Data Recording</span>
+    </div>
+    <div class="header-right">
+        <a href="/" class="badge">← Back to Translate</a>
+        <span id="total-badge" class="badge">0 / {{ signs|length * target_samples }} samples</span>
+    </div>
+</header>
+
+<main class="recorder-main">
+
+    <!-- LEFT: Camera + Recording Controls -->
+    <section class="camera-panel">
+
+        <!-- Sign name display -->
+        <div class="glass-card" style="padding: 16px; text-align: center; flex-shrink: 0;">
+            <div id="sign-display" class="sign-title">SELECT A SIGN</div>
+            <div id="sign-hint" class="sign-subtitle">Choose a sign from the list →</div>
+        </div>
+
+        <!-- Camera feed -->
+        <div class="video-wrapper glass-card" style="position: relative; flex: 1;">
+            <img id="video-feed" src="/video_feed" alt="Camera feed" style="width: 100%; height: 100%; object-fit: contain;">
+            <div id="countdown-overlay" class="countdown-overlay"></div>
+            <div id="rec-banner" class="rec-banner">
+                <span class="rec-dot"></span>
+                <span>RECORDING — <span id="frames-count">0</span> / 64 frames</span>
+            </div>
+        </div>
+
+        <!-- Progress bar (for current recording) -->
+        <div class="glass-card" style="padding: 14px; flex-shrink: 0;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                <span id="status-text" style="font-size: 0.82rem; color: var(--text-muted);">
+                    Select a sign and press Record
+                </span>
+                <span id="sample-count-display" style="font-size: 0.82rem; color: var(--accent); font-weight: 600;">
+                    0 / {{ target_samples }}
+                </span>
+            </div>
+            <div class="progress-bar-bg">
+                <div id="rec-progress" class="progress-bar-fill" style="width: 0%;"></div>
+            </div>
+            <div class="progress-bar-bg" style="height: 6px; margin-top: 4px;">
+                <div id="sample-progress" class="progress-bar-fill" style="width: 0%; background: linear-gradient(90deg, var(--accent2), #6366f1);"></div>
+            </div>
+
+            <div style="display: flex; gap: 10px; margin-top: 12px;">
+                <button id="rec-btn" class="btn-primary" style="flex: 1; font-size: 1rem; padding: 12px;"
+                        onclick="startCountdown()" disabled>
+                    🎬 Record (Space)
+                </button>
+                <button class="btn-secondary" onclick="skipSign()" title="Skip this sign">
+                    Skip →
+                </button>
+            </div>
+            <div class="shortcut-hint">Space = Record &nbsp;·&nbsp; → = Next Sign &nbsp;·&nbsp; ← = Previous Sign</div>
+        </div>
+
+    </section>
+
+    <!-- RIGHT: Sign list -->
+    <section class="conversation-panel">
+        <div class="glass-card" style="flex: 1; overflow: hidden; display: flex; flex-direction: column; padding: 14px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                <div class="section-title">67 Signs</div>
+                <div style="font-size: 0.72rem; color: var(--text-muted);">
+                    <span id="complete-count">0</span> complete
+                </div>
+            </div>
+
+            <div class="sign-grid" id="sign-grid">
+                {% for sign in signs %}
+                {% set count = sample_counts.get(sign, 0) %}
+                <div class="sign-chip {% if count >= target_samples %}complete{% endif %}"
+                     id="chip-{{ sign }}"
+                     onclick="selectSign('{{ sign }}')">
+                    {{ sign.upper() }}
+                    <span class="count-badge" id="badge-{{ sign }}">{{ count }}</span>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+
+        <!-- Tips panel -->
+        <div class="glass-card" style="padding: 14px; flex-shrink: 0;">
+            <div class="section-title">Recording Tips</div>
+            <div style="font-size: 0.78rem; color: var(--text-muted); line-height: 1.8;">
+                ✅ Keep your hands visible<br>
+                ✅ Vary your distance & angle<br>
+                ✅ Change location every 5 samples<br>
+                ✅ Sign naturally — not too slow<br>
+                ❌ Avoid bright windows behind you
+            </div>
+        </div>
+    </section>
+
+</main>
+
+<script>
+const socket = io();
+const TARGET = {{ target_samples }};
+let currentSign = null;
+let isRecording = false;
+let pollInterval = null;
+
+// ── Sign selection ─────────────────────────────────────────
+function selectSign(sign) {
+    if (isRecording) return;
+
+    // Deselect previous
+    if (currentSign) {
+        document.getElementById(`chip-${currentSign}`)
+                .classList.remove('selected');
+    }
+
+    currentSign = sign;
+    document.getElementById(`chip-${sign}`).classList.add('selected');
+    document.getElementById('sign-display').textContent = sign.toUpperCase();
+    document.getElementById('sign-hint').textContent =
+        'Press Record or Spacebar when ready';
+    document.getElementById('rec-btn').disabled = false;
+
+    // Scroll chip into view
+    document.getElementById(`chip-${sign}`).scrollIntoView(
+        { behavior: 'smooth', block: 'nearest' });
+
+    // Update sample count display
+    const badge = document.getElementById(`badge-${sign}`);
+    const count = parseInt(badge.textContent) || 0;
+    updateSampleDisplay(count);
+}
+
+function updateSampleDisplay(count) {
+    document.getElementById('sample-count-display').textContent =
+        `${count} / ${TARGET}`;
+    document.getElementById('sample-progress').style.width =
+        `${Math.min(count / TARGET * 100, 100)}%`;
+}
+
+// ── Countdown + recording ──────────────────────────────────
+function startCountdown() {
+    if (!currentSign || isRecording) return;
+    isRecording = true;
+
+    const btn = document.getElementById('rec-btn');
+    const overlay = document.getElementById('countdown-overlay');
+    btn.disabled = true;
+    btn.textContent = 'Recording...';
+
+    let count = 3;
+    overlay.style.display = 'block';
+    overlay.textContent = count;
+
+    const timer = setInterval(() => {
+        count--;
+        if (count > 0) {
+            overlay.textContent = count;
+        } else {
+            clearInterval(timer);
+            overlay.style.display = 'none';
+            doRecord();
+        }
+    }, 1000);
+}
+
+async function doRecord() {
+    // Tell the server to start collecting 64 frames
+    const resp = await fetch('/start_recording', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({sign: currentSign})
+    });
+
+    if (!resp.ok) {
+        isRecording = false;
+        document.getElementById('rec-btn').disabled = false;
+        document.getElementById('rec-btn').textContent = '🎬 Record (Space)';
+        return;
+    }
+
+    // Show recording banner and poll progress
+    document.getElementById('rec-banner').style.display = 'flex';
+    document.getElementById('status-text').textContent = 'Recording in progress...';
+
+    pollInterval = setInterval(async () => {
+        const s = await fetch('/recorder_status').then(r => r.json());
+        const pct = s.progress || 0;
+        document.getElementById('rec-progress').style.width = pct + '%';
+        document.getElementById('frames-count').textContent = s.frames_collected;
+
+        if (!s.is_recording) {
+            clearInterval(pollInterval);
+            // Recording finished
+            finishRecording(s.sample_counts);
+        }
+    }, 100);
+}
+
+function finishRecording(sampleCounts) {
+    document.getElementById('rec-banner').style.display = 'none';
+    document.getElementById('rec-progress').style.width = '0%';
+    document.getElementById('frames-count').textContent = '0';
+    document.getElementById('rec-btn').textContent = '🎬 Record (Space)';
+
+    isRecording = false;
+
+    // Update counts for ALL signs
+    updateAllBadges(sampleCounts);
+
+    const myCount = sampleCounts[currentSign] || 0;
+    updateSampleDisplay(myCount);
+
+    if (myCount >= TARGET) {
+        document.getElementById('status-text').textContent =
+            `✅ ${currentSign.toUpperCase()} complete! Move to next sign.`;
+        document.getElementById('rec-btn').disabled = true;
+        document.getElementById(`chip-${currentSign}`)
+                .classList.add('complete');
+        // Auto-advance to next sign
+        setTimeout(autoAdvance, 1500);
+    } else {
+        document.getElementById('status-text').textContent =
+            `Sample saved! ${TARGET - myCount} more to go.`;
+        document.getElementById('rec-btn').disabled = false;
+    }
+}
+
+function updateAllBadges(counts) {
+    let complete = 0;
+    let total = 0;
+    for (const [sign, count] of Object.entries(counts)) {
+        const badge = document.getElementById(`badge-${sign}`);
+        if (badge) badge.textContent = count;
+        if (count >= TARGET) complete++;
+        total += count;
+    }
+    document.getElementById('complete-count').textContent = complete;
+    document.getElementById('total-badge').textContent =
+        `${total} / {{ signs|length * target_samples }} samples`;
+}
+
+function autoAdvance() {
+    const chips = document.querySelectorAll('.sign-chip');
+    let found = false;
+    chips.forEach(chip => {
+        if (found) return;
+        const sign = chip.id.replace('chip-', '');
+        const count = parseInt(document.getElementById(`badge-${sign}`).textContent) || 0;
+        if (count < TARGET) {
+            selectSign(sign);
+            found = true;
+        }
+    });
+}
+
+function skipSign() {
+    autoAdvance();
+}
+
+// ── Socket event: sample saved ─────────────────────────────
+socket.on('sample_saved', (data) => {
+    console.log('Sample saved:', data);
+});
+
+// ── Keyboard shortcuts ─────────────────────────────────────
+document.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT') return;
+    if (e.code === 'Space') { e.preventDefault(); startCountdown(); }
+    if (e.code === 'ArrowRight') skipSign();
+    if (e.code === 'ArrowLeft') {
+        // Go to previous incomplete sign
+        const chips = Array.from(document.querySelectorAll('.sign-chip')).reverse();
+        chips.forEach(chip => {
+            if (currentSign) {
+                const sign = chip.id.replace('chip-', '');
+                const count = parseInt(document.getElementById(`badge-${sign}`).textContent) || 0;
+                if (count < TARGET && sign !== currentSign) {
+                    selectSign(sign);
+                }
+            }
+        });
+    }
+});
+
+// ── Auto-select first incomplete sign on load ──────────────
+window.onload = () => {
+    autoAdvance();
+};
+</script>
+
+</body>
+</html>

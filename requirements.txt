@@ -1,0 +1,21 @@
+# Core ML (ROCm 6.0 verified)
+torch==2.4.1+rocm6.0
+torchvision==0.19.1+rocm6.0
+torchaudio==2.4.1+rocm6.0
+--index-url https://download.pytorch.org/whl/rocm6.0
+
+# Data Processing
+pandas==2.3.3
+polars
+pyarrow==23.0.1
+numpy<2.0.0
+joblib
+scikit-learn==1.7.2
+
+# Vision & Landmarks
+mediapipe==0.10.33
+opencv-python==4.13.0
+
+# Visualization & Utils
+matplotlib==3.10.8
+tqdm
